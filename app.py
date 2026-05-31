@@ -106,7 +106,7 @@ class HackabilityHandler(BaseHTTPRequestHandler):
         if path in {"/", "/index.php"}:
             self.render_probe(path, params)
         elif path in {"/inspector", "/inspector/", "/inspector/index.php"}:
-            self.render_inspector_index(path)
+            self.render_inspector_index("/inspector/index.php")
         elif path == "/inspector/display.php":
             self.render_inspector_display(path, params)
         elif path == "/tests/redirect.php":
