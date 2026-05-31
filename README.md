@@ -24,6 +24,8 @@ Then open:
 
 The Python app stores blind inspector results in `inspector/data/inspectorLogger.db` by default. Use `--database /path/to/inspectorLogger.db` to choose another SQLite file.
 
+The Python server responds to `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `TRACE`, and `CONNECT` for the probe, inspector, redirect helper, and static asset routes; extension methods that use a normal path are routed the same way. `OPTIONS` returns the supported methods for known routes. For methods with request bodies, `application/x-www-form-urlencoded` parameters are accepted in addition to query string parameters; body parameters take precedence. `/inspector/save.php` accepts `objName` and `html` from `POST`, `PUT`, `PATCH`, `DELETE`, and other body-capable extension methods.
+
 Supported probe query parameters match the original PHP version:
 
 - `blind=1` renders JavaScript tests and saves their result for later inspection

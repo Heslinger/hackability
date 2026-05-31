@@ -97,13 +97,72 @@ class InspectorLogger:
 
 class HackabilityHandler(BaseHTTPRequestHandler):
     server_version = "HackabilityPython/1.0"
+    SUPPORTED_METHODS = (
+        "GET",
+        "HEAD",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "OPTIONS",
+        "TRACE",
+        "CONNECT",
+    )
+    BODYLESS_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE", "CONNECT"}
+    SAVE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
     def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        self.handle_request()
+
+    def do_HEAD(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        self.handle_request(send_body=False)
+
+    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        self.handle_request()
+
+    def do_PUT(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        self.handle_request()
+
+    def do_PATCH(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        self.handle_request()
+
+    def do_DELETE(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        self.handle_request()
+
+    def do_TRACE(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        self.handle_request()
+
+    def do_CONNECT(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        self.handle_request()
+
+    def __getattr__(self, name: str):
+        if name.startswith("do_"):
+            return self.handle_request
+        raise AttributeError(name)
+
+    def do_OPTIONS(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         parsed = urlsplit(self.path)
         path = self.normalized_path(parsed.path)
-        params = parse_qs(parsed.query, keep_blank_values=True)
+        if not self.route_exists(path):
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Allow", ", ".join(self.SUPPORTED_METHODS))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
-        if path in {"/", "/index.php"}:
+    def handle_request(self, *, send_body: bool = True) -> None:
+        parsed = urlsplit(self.path)
+        path = self.normalized_path(parsed.path)
+        params = self.request_params(parsed.query)
+        self._send_response_body = send_body
+
+        if path == "/inspector/save.php":
+            if self.command in self.BODYLESS_METHODS:
+                self.method_not_allowed(", ".join(sorted(self.SAVE_METHODS)))
+                return
+            self.save_inspector_result(params)
+        elif path in {"/", "/index.php"}:
             self.render_probe(path, params)
         elif path in {"/inspector", "/inspector/", "/inspector/index.php"}:
             self.render_inspector_index("/inspector/index.php")
@@ -114,16 +173,21 @@ class HackabilityHandler(BaseHTTPRequestHandler):
         else:
             self.serve_static(path)
 
-    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-        parsed = urlsplit(self.path)
-        path = self.normalized_path(parsed.path)
-        if path != "/inspector/save.php":
-            self.send_error(HTTPStatus.NOT_FOUND)
-            return
+    def request_params(self, query: str) -> dict[str, list[str]]:
+        params = parse_qs(query, keep_blank_values=True)
+        if self.command in self.BODYLESS_METHODS:
+            return params
 
         length = int(self.headers.get("Content-Length", "0") or 0)
+        if not length:
+            return params
+
         body = self.rfile.read(length).decode("utf-8", errors="replace")
-        fields = parse_qs(body, keep_blank_values=True)
+        for key, values in parse_qs(body, keep_blank_values=True).items():
+            params[key] = values
+        return params
+
+    def save_inspector_result(self, fields: dict[str, list[str]]) -> None:
         obj_name = fields.get("objName", [""])[0]
         html = fields.get("html", [""])[0]
 
@@ -140,6 +204,13 @@ class HackabilityHandler(BaseHTTPRequestHandler):
 
         self.send_text("")
 
+    def method_not_allowed(self, allow: str) -> None:
+        self.send_text(
+            "Method not allowed",
+            status=HTTPStatus.METHOD_NOT_ALLOWED,
+            extra_headers={"Allow": allow},
+        )
+
     @property
     def logger(self) -> InspectorLogger:
         return InspectorLogger(self.server.database_path)  # type: ignore[attr-defined]
@@ -150,6 +221,29 @@ class HackabilityHandler(BaseHTTPRequestHandler):
         if path.endswith("/") and normalized != "/":
             normalized += "/"
         return normalized
+
+    def route_exists(self, path: str) -> bool:
+        if path in {
+            "/",
+            "/index.php",
+            "/inspector",
+            "/inspector/",
+            "/inspector/index.php",
+            "/inspector/display.php",
+            "/inspector/save.php",
+            "/tests/redirect.php",
+        }:
+            return True
+
+        relative = path.lstrip("/")
+        if not self.is_allowed_static_path(relative):
+            return False
+        file_path = (ROOT / relative).resolve()
+        try:
+            file_path.relative_to(ROOT)
+        except ValueError:
+            return False
+        return file_path.is_file()
 
     def current_base_url(self, path: str) -> str:
         directory = path if path.endswith("/") else posixpath.dirname(path) + "/"
@@ -363,7 +457,8 @@ class HackabilityHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        if getattr(self, "_send_response_body", True):
+            self.wfile.write(data)
 
     @staticmethod
     def is_allowed_static_path(relative: str) -> bool:
@@ -431,7 +526,8 @@ class HackabilityHandler(BaseHTTPRequestHandler):
         for header, value in (extra_headers or {}).items():
             self.send_header(header, value)
         self.end_headers()
-        self.wfile.write(data)
+        if getattr(self, "_send_response_body", True):
+            self.wfile.write(data)
 
 
 def parse_args() -> argparse.Namespace:
